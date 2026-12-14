@@ -5,20 +5,28 @@ if (process.env.NODE_ENV === 'production') {
 
 const express = require('express')
 const app = express()
-const AWS = require('aws-sdk')
+const {
+  SQSClient,
+  ListQueuesCommand,
+  GetQueueUrlCommand,
+  GetQueueAttributesCommand,
+  ReceiveMessageCommand,
+  PurgeQueueCommand,
+  DeleteQueueCommand
+} = require('@aws-sdk/client-sqs')
 const path = require('path')
 const errorhandler = require('errorhandler')
 require('es7-object-polyfill')
 
-
-AWS.config.update({
-  accessKeyId: process.env.AWS_ACCESS_KEY_ID || 'key',
-  secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY || 'secret',
+const sqs = new SQSClient({
+  credentials: {
+    accessKeyId: process.env.AWS_ACCESS_KEY_ID || 'key',
+    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY || 'secret'
+  },
+  // sslEnabled is no longer a separate option in SDK v3; http/https is inferred from the endpoint URL
   endpoint: process.env.SQS_ENDPOINT || 'http://localhost:9324',
-  sslEnabled: process.env.SQS_ENDPOINT && process.env.SQS_ENDPOINT.indexOf('https://') === 0,
   region: process.env.AWS_REGION || 'us-east-1'
 })
-const sqs = new AWS.SQS()
 
 app.set('json spaces', 2)
 app.set('view engine', 'ejs')
@@ -29,9 +37,9 @@ app.use('/assets', express.static(path.join(__dirname, '/public')))
 
 app.get('/', async (req, res, next) => {
   try{
-    const {QueueUrls = []} = await sqs.listQueues({}).promise()
+    const {QueueUrls = []} = await sqs.send(new ListQueuesCommand({}))
     const promises = QueueUrls.map(async (QueueUrl) => {
-      const {Attributes} = await sqs.getQueueAttributes({QueueUrl, AttributeNames: ['All']}).promise()
+      const {Attributes} = await sqs.send(new GetQueueAttributesCommand({QueueUrl, AttributeNames: ['All']}))
       const arnParts = Attributes.QueueArn.split(':')
       return {
         Attributes,
@@ -48,9 +56,9 @@ app.get('/', async (req, res, next) => {
 app.get('/queues/:QueueName', async (req, res, next) => {
   const {QueueName} = req.params;
   try{
-    const {QueueUrl} = await sqs.getQueueUrl({QueueName}).promise()
-    const {Attributes} = await sqs.getQueueAttributes({QueueUrl, AttributeNames: ['All']}).promise()
-    const {Messages} = await sqs.receiveMessage({QueueUrl, AttributeNames: ['All'], MaxNumberOfMessages: 10}).promise()
+    const {QueueUrl} = await sqs.send(new GetQueueUrlCommand({QueueName}))
+    const {Attributes} = await sqs.send(new GetQueueAttributesCommand({QueueUrl, AttributeNames: ['All']}))
+    const {Messages} = await sqs.send(new ReceiveMessageCommand({QueueUrl, AttributeNames: ['All'], MaxNumberOfMessages: 10}))
     res.render('messages', {Queue: {QueueName, Attributes, Messages}})
   }catch(err){
     next(err)
@@ -60,8 +68,8 @@ app.get('/queues/:QueueName', async (req, res, next) => {
 app.get('/queues/:QueueName/meta', async (req, res, next) => {
   const {QueueName} = req.params;
   try{
-    const {QueueUrl} = await sqs.getQueueUrl({QueueName}).promise()
-    const {Attributes} = await sqs.getQueueAttributes({QueueUrl, AttributeNames: ['All']}).promise()
+    const {QueueUrl} = await sqs.send(new GetQueueUrlCommand({QueueName}))
+    const {Attributes} = await sqs.send(new GetQueueAttributesCommand({QueueUrl, AttributeNames: ['All']}))
     res.render('meta', {Queue: {QueueName, Attributes}})
   }catch(err){
     next(err)
@@ -71,8 +79,8 @@ app.get('/queues/:QueueName/meta', async (req, res, next) => {
 app.delete('/queues/:QueueName/messages', async (req, res, next) => {
   const {QueueName} = req.params;
   try{
-    const {QueueUrl} = await sqs.getQueueUrl({QueueName}).promise()
-    await sqs.purgeQueue({QueueUrl}).promise()
+    const {QueueUrl} = await sqs.send(new GetQueueUrlCommand({QueueName}))
+    await sqs.send(new PurgeQueueCommand({QueueUrl}))
     res.status(204).end()
   }catch(err){
     next(err)
@@ -82,8 +90,8 @@ app.delete('/queues/:QueueName/messages', async (req, res, next) => {
 app.delete('/queues/:QueueName', async (req, res, next) => {
   const {QueueName} = req.params;
   try{
-    const {QueueUrl} = await sqs.getQueueUrl({QueueName}).promise()
-    await sqs.deleteQueue({QueueUrl}).promise()
+    const {QueueUrl} = await sqs.send(new GetQueueUrlCommand({QueueName}))
+    await sqs.send(new DeleteQueueCommand({QueueUrl}))
     res.status(204).end()
   }catch(err){
     next(err)
